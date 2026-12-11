@@ -12,6 +12,9 @@
 - 支持替换媒体流 ID，推流重启后不需要改代码。
 - 可读取平台直播列表、未开始课程和回放列表。
 - 回放直接播放平台原始 MP4，支持 PPT/教师通道、拖动、暂停和倍速。
+- 回放支持 PPT 画面 + 教师音轨双轨同步，而不是只播放 PPT 静音轨。
+- 回放声音可切换原声、标准降噪和强降噪。
+- 回放可导入本地 SRT/VTT 字幕。
 - 选中直播课程后自动获取字幕源并连接平台实时字幕 WebSocket。
 - 首次进入播放器显示 HFUT 统一身份认证入口。
 - 支持从官方“课程点播”登录链接导入平台会话。
@@ -52,6 +55,8 @@ HFUT CAS 只允许固定白名单服务回调，`127.0.0.1` 没有注册为 OAut
 - 教师：H.264 1280x720，AAC 48 kHz 单声道
 
 播放器通过 [replay.js](./replay.js) 自动识别 HLS 或 MP4。详细字段和验证方式见 [docs/REPLAY-FORMAT.md](./docs/REPLAY-FORMAT.md)。
+
+回放音视频增强实现见 [replay-audio.js](./replay-audio.js) 和 [replay-subtitles.js](./replay-subtitles.js)。实测平台当前回放没有远程 SRT/VTT 资源，`resource.hasVoiceText=false`，因此不生成伪造字幕，只支持用户导入本地字幕。详细结论见 [docs/REPLAY-AV.md](./docs/REPLAY-AV.md)。
 
 ## 验证
 

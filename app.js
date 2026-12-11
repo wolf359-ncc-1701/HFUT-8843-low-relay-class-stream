@@ -96,6 +96,12 @@ const ui = {
   replayInfoDuration: document.querySelector("#replayInfoDuration"),
   replayInfoChannel: document.querySelector("#replayInfoChannel"),
   replayInfoQuality: document.querySelector("#replayInfoQuality"),
+  replayAudioState: document.querySelector("#replayAudioState"),
+  replayAudioModes: document.querySelectorAll("[data-replay-audio-mode]"),
+  replaySubtitleState: document.querySelector("#replaySubtitleState"),
+  replaySubtitleTrack: document.querySelector("#replaySubtitleTrack"),
+  importReplaySubtitle: document.querySelector("#importReplaySubtitle"),
+  replaySubtitleFile: document.querySelector("#replaySubtitleFile"),
   toast: document.querySelector("#toast"),
 };
 
@@ -119,6 +125,11 @@ const state = {
   subtitleSocket: null,
   subtitleRetryTimer: null,
   replayController: null,
+  replayAudioController: null,
+  replayAudioMixer: null,
+  replaySubtitleController: null,
+  replayDetail: null,
+  replayAudioMode: "standard",
   players: {},
   toastTimer: null,
   statsTimer: null,
@@ -394,7 +405,16 @@ function updatePlayButton() {
 
 function togglePlayback() {
   if (state.replayController) {
-    if (channels.screen.video.paused) {
+    if (state.replayAudioMixer) {
+      if (channels.screen.video.paused) {
+        state.replayAudioMixer.play()
+          .then(updatePlayButton)
+          .catch((error) => showToast(error.message));
+      } else {
+        state.replayAudioMixer.pause();
+        updatePlayButton();
+      }
+    } else if (channels.screen.video.paused) {
       state.replayController.play()
         .then(updatePlayButton)
         .catch((error) => showToast(error.message));
@@ -469,12 +489,12 @@ function setMode(mode) {
 
 async function reconnect() {
   if (state.replayController) {
-    state.replayController.destroy();
-    state.replayController = null;
+    cleanupReplayMedia();
     document.body.classList.remove("is-replay");
     ui.replayBar.hidden = true;
     ui.replayInfoPanel.hidden = true;
     ui.liveButton.textContent = "贴着直播边缘";
+    setSubtitleState("idle", "字幕未连接", "选择课程后接收实时字幕");
   }
 
   const connectionToken = state.connectionToken + 1;
@@ -854,6 +874,95 @@ function clearLivePlayersForReplay() {
     entry.video.pause();
     entry.video.muted = true;
   });
+  channels.classroom.video.crossOrigin = "anonymous";
+  channels.classroom.video.preload = "auto";
+}
+
+function cleanupReplayMedia() {
+  state.replayAudioMixer?.destroy();
+  state.replayAudioMixer = null;
+  state.replaySubtitleController?.destroy();
+  state.replaySubtitleController = null;
+  state.replayAudioController?.destroy();
+  state.replayAudioController = null;
+  state.replayController?.destroy();
+  state.replayController = null;
+  state.replayDetail = null;
+  ui.replaySubtitleTrack.replaceChildren();
+  ui.replaySubtitleTrack.hidden = true;
+}
+
+function findTeacherSource(controller) {
+  const snapshot = controller.snapshot;
+  const qualityName = snapshot?.defaultQuality || snapshot?.qualities?.[0]?.name;
+  return controller.getAvailableChannels(qualityName)
+    .find((source) => source.scene === "TEACHER"
+      || source.name.includes("教师")
+      || source.name.toLowerCase().includes("teacher")) || null;
+}
+
+function updateReplayAudioState() {
+  const stats = state.replayAudioMixer?.getStats();
+  const mode = state.replayAudioMode;
+  if (!stats) {
+    ui.replayAudioState.textContent = "等待音轨";
+    return;
+  }
+
+  if (mode === "original") {
+    ui.replayAudioState.textContent = "教师原声";
+  } else if (stats.effectiveMode === mode) {
+    ui.replayAudioState.textContent = mode === "strong" ? "强降噪" : "标准降噪";
+  } else {
+    ui.replayAudioState.textContent = "原声降级";
+  }
+}
+
+async function setReplayAudioMode(mode) {
+  if (!state.replayAudioMixer) return;
+  const normalized = mode === "off" ? "original" : mode;
+  await state.replayAudioMixer.setMode(normalized);
+  state.replayAudioMode = normalized === "original" ? "original" : mode;
+  ui.replayAudioModes.forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.replayAudioMode === mode);
+  });
+  updateReplayAudioState();
+}
+
+function refreshReplaySubtitleTracks() {
+  const controller = state.replaySubtitleController;
+  if (!controller) return;
+  const tracks = controller.getTracks();
+  const active = controller.getActiveTrack();
+  ui.replaySubtitleTrack.replaceChildren();
+  tracks.forEach((track) => {
+    const option = document.createElement("option");
+    option.value = track.id;
+    option.textContent = track.label || track.language || "字幕";
+    option.selected = track.id === active?.id;
+    ui.replaySubtitleTrack.append(option);
+  });
+  ui.replaySubtitleTrack.hidden = tracks.length < 2;
+  if (active) {
+    ui.replaySubtitleState.textContent = tracks.length > 1 ? `${tracks.length} 条字幕` : "本地字幕";
+    setSubtitleState("connected", "回放字幕", "等待当前时间字幕");
+  }
+}
+
+async function importReplaySubtitleFile(file) {
+  if (!file || !state.replaySubtitleController) return;
+  try {
+    await state.replaySubtitleController.loadFromFile(file, {
+      label: file.name,
+      activate: true,
+    });
+    state.replaySubtitleController.start();
+    refreshReplaySubtitleTracks();
+    showToast(`已导入字幕：${file.name}`);
+  } catch (error) {
+    ui.replaySubtitleState.textContent = "字幕解析失败";
+    showToast(error.message);
+  }
 }
 
 function formatReplayDuration(seconds) {
@@ -908,16 +1017,35 @@ function updateReplayControls() {
   });
 }
 
+async function switchReplayQuality(quality) {
+  const controller = state.replayController;
+  if (!controller) return;
+  const shouldPlay = !channels.screen.video.paused;
+  await controller.setQuality(quality, {
+    autoPlay: false,
+    preserveTime: true,
+  });
+  if (state.replayAudioController) {
+    await state.replayAudioController.setQuality(quality, {
+      autoPlay: false,
+      preserveTime: true,
+    });
+  }
+  state.replayAudioMixer?.syncNow({ forcePausedSeek: true });
+  if (shouldPlay) await state.replayAudioMixer?.play();
+  updateReplayControls();
+}
+
 async function startReplay(detail) {
-  if (!window.ReplayController) {
+  if (!window.ReplayController || !window.ReplayAudioMixer || !window.ReplaySubtitleController) {
     showToast("回放模块未加载");
     return;
   }
 
   clearLivePlayersForReplay();
   closeSubtitleSocket();
-  state.replayController?.destroy();
-  state.replayController = null;
+  cleanupReplayMedia();
+  state.replayDetail = detail;
 
   document.body.classList.add("is-replay");
   ui.replayBar.hidden = false;
@@ -928,15 +1056,20 @@ async function startReplay(detail) {
   ui.transportStatus.textContent = "MP4 回放 · 支持拖动与倍速";
   setConnection("live", "回放模式");
   setLayout("screen");
-  setSubtitleState("idle", "回放模式", "回放使用课程音轨，不连接直播字幕");
+  setSubtitleState("idle", "回放字幕", "当前回放没有平台字幕，可导入 SRT/VTT");
+  ui.replaySubtitleState.textContent = "检查平台字幕";
+  ui.replaySubtitleTrack.hidden = true;
+  ui.replaySubtitleTrack.replaceChildren();
+  ui.replaySubtitleFile.value = "";
 
   Object.values(channels).forEach((entry) => {
     entry.loading.classList.add("is-hidden");
   });
 
   const video = channels.screen.video;
-  video.muted = false;
   video.controls = true;
+  const audioVideo = channels.classroom.video;
+  audioVideo.controls = false;
 
   try {
     const controller = new window.ReplayController({
@@ -951,11 +1084,78 @@ async function startReplay(detail) {
     });
 
     state.replayController = controller;
+    const initialQuality = controller.snapshot?.defaultQuality
+      || controller.snapshot?.qualities?.[0]?.name;
+    const initialChannels = controller.getAvailableChannels(initialQuality);
+    const pptSource = initialChannels.find((source) => source.scene === "PPT"
+      || source.name.toLowerCase().includes("ppt")) || initialChannels[0];
+    await controller.setChannel(pptSource.key, {
+      autoPlay: false,
+      preserveTime: false,
+    });
+
+    const audioController = new window.ReplayController({
+      detail,
+      video: audioVideo,
+      autoPlay: false,
+      onError: (error) => {
+        ui.replayAudioState.textContent = "音轨错误";
+        showToast(error.message);
+      },
+    });
+    state.replayAudioController = audioController;
+    const teacherSource = findTeacherSource(audioController);
+
+    if (teacherSource) {
+      await audioController.setChannel(teacherSource.key, {
+        autoPlay: false,
+        preserveTime: false,
+      });
+      state.replayAudioMixer = new window.ReplayAudioMixer({
+        visibleVideo: video,
+        audioVideo,
+        mode: state.replayAudioMode === "original" ? "original" : state.replayAudioMode,
+      });
+      await state.replayAudioMixer.setMode(
+        state.replayAudioMode === "original" ? "original" : state.replayAudioMode,
+      );
+      await state.replayAudioMixer.play();
+    } else {
+      video.muted = false;
+      await controller.play();
+      ui.replayAudioState.textContent = "原声";
+    }
+
+    const subtitles = new window.ReplaySubtitleController({
+      video,
+      onCue: (cue) => {
+        if (cue?.text) {
+          setSubtitleState("connected", "回放字幕", cue.text);
+        } else {
+          setSubtitleState("connected", "回放字幕", "等待当前时间字幕");
+        }
+      },
+    });
+    state.replaySubtitleController = subtitles;
+    subtitles.start();
+
+    try {
+      await subtitles.loadFromPlatform(detail, { activate: true });
+      refreshReplaySubtitleTracks();
+    } catch (error) {
+      if (error.code === "NO_REMOTE_SUBTITLES") {
+        ui.replaySubtitleState.textContent = "无平台字幕";
+        setSubtitleState("idle", "回放字幕", "当前回放没有平台字幕，可导入 SRT/VTT");
+      } else {
+        ui.replaySubtitleState.textContent = "字幕不可用";
+      }
+    }
+
     updateReplayControls();
-    await controller.playFirst({ autoPlay: true });
+    updateReplayAudioState();
     channels.screen.state.textContent = "回放播放";
   } catch (error) {
-    channels.screen.state.textContent = "回放不可用";
+    channels.screen.state.textContent = error.name === "NotAllowedError" ? "点击播放" : "回放不可用";
     showToast(error.message);
   }
 
@@ -964,8 +1164,7 @@ async function startReplay(detail) {
 
 function exitReplay() {
   if (!state.replayController) return;
-  state.replayController.destroy();
-  state.replayController = null;
+  cleanupReplayMedia();
   document.body.classList.remove("is-replay");
   ui.replayBar.hidden = true;
   ui.replayInfoPanel.hidden = true;
@@ -973,6 +1172,8 @@ function exitReplay() {
   ui.replayQuality.replaceChildren();
   ui.liveButton.textContent = "贴着直播边缘";
   channels.screen.video.muted = true;
+  channels.classroom.video.controls = true;
+  setSubtitleState("idle", "字幕未连接", "选择课程后接收实时字幕");
   setLayout("split");
   reconnect();
 }
@@ -1107,11 +1308,28 @@ function bindEvents() {
   ui.replayQuality.addEventListener("change", async () => {
     if (!state.replayController) return;
     try {
-      await state.replayController.setQuality(ui.replayQuality.value, {
-        autoPlay: true,
-        preserveTime: true,
+      await switchReplayQuality(ui.replayQuality.value);
+    } catch (error) {
+      showToast(error.message);
+    }
+  });
+  ui.replayAudioModes.forEach((button) => {
+    button.addEventListener("click", () => {
+      setReplayAudioMode(button.dataset.replayAudioMode).catch((error) => {
+        showToast(error.message);
       });
-      updateReplayControls();
+    });
+  });
+  ui.importReplaySubtitle.addEventListener("click", () => ui.replaySubtitleFile.click());
+  ui.replaySubtitleFile.addEventListener("change", () => {
+    const file = ui.replaySubtitleFile.files?.[0];
+    if (file) importReplaySubtitleFile(file);
+  });
+  ui.replaySubtitleTrack.addEventListener("change", () => {
+    if (!state.replaySubtitleController) return;
+    try {
+      state.replaySubtitleController.setTrack(ui.replaySubtitleTrack.value);
+      refreshReplaySubtitleTracks();
     } catch (error) {
       showToast(error.message);
     }

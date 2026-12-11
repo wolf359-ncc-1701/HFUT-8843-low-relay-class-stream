@@ -190,6 +190,35 @@
             <p class="replay-info-note">
               回放使用平台原始 MP4，支持拖动、暂停和倍速；直播低延迟桥接已暂停。
             </p>
+
+            <div class="replay-tool-group">
+              <div class="replay-tool-heading">
+                <span>教室声音</span>
+                <strong id="replayAudioState">标准降噪</strong>
+              </div>
+              <div class="replay-audio-modes" role="group" aria-label="回放教室音频增强">
+                <button type="button" data-replay-audio-mode="off">原声</button>
+                <button type="button" data-replay-audio-mode="standard" class="is-active">标准降噪</button>
+                <button type="button" data-replay-audio-mode="strong">强降噪</button>
+              </div>
+            </div>
+
+            <div class="replay-tool-group">
+              <div class="replay-tool-heading">
+                <span>字幕</span>
+                <strong id="replaySubtitleState">检查平台字幕</strong>
+              </div>
+              <select id="replaySubtitleTrack" class="replay-subtitle-track" hidden></select>
+              <div class="replay-subtitle-actions">
+                <button type="button" id="importReplaySubtitle">导入字幕</button>
+                <input
+                  type="file"
+                  id="replaySubtitleFile"
+                  accept=".srt,.vtt,text/vtt,application/x-subrip"
+                  hidden
+                />
+              </div>
+            </div>
           </section>
 
           <section class="latency-panel" id="latencyPanel">
@@ -398,6 +427,8 @@
 
     <script src="./vendor/hls.min.js"></script>
     <script src="./replay.js"></script>
+    <script src="./replay-audio.js"></script>
+    <script src="./replay-subtitles.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

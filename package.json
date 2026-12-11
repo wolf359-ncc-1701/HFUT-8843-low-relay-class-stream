@@ -6,6 +6,6 @@
   "description": "HFUT classroom low-latency RTMP bridge with CAS-assisted live directory",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test tests/replay-probe.mjs"
+    "test": "node --test tests/replay-av-integration.test.mjs tests/replay-av.test.mjs tests/replay-probe.mjs"
   }
 }
