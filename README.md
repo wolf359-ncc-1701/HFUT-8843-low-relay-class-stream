@@ -11,25 +11,30 @@
 - 支持投影画面、教室全景以及双屏布局。
 - 支持替换媒体流 ID，推流重启后不需要改代码。
 - 可读取平台直播列表、未开始课程和回放列表。
-- 回放直接播放平台原始 MP4，支持 PPT/教师通道、拖动、暂停和倍速。
-- 回放支持 PPT 画面 + 教师音轨双轨同步，而不是只播放 PPT 静音轨。
-- 回放声音可切换原声、标准降噪和强降噪。
-- 回放可导入本地 SRT/VTT 字幕。
-- 选中直播课程后自动获取字幕源并连接平台实时字幕 WebSocket。
+- 回放可单看 PPT、单看教室、双屏或画中画。教室音频跟随共用进度条、播放和倍速。
+- 教室画面支持运动追焦、手动锁定和 WebGL 边缘自适应超分，声音可切换原声、标准降噪和强降噪。
+- 字幕默认开启，支持平台字幕、本机 SenseVoice 转写和导入 SRT/VTT。
+- 直播优先使用平台实时字幕，使用本地桥接时可在平台字幕缺失期间转写教室音频。
 - 首次进入播放器显示 HFUT 统一身份认证入口。
 - 支持从官方“课程点播”登录链接导入平台会话。
 
 ## 运行
 
+Windows x64 上准备 Python 3.9–3.12 或 uv，双击 [start.cmd](./start.cmd)。脚本会检查运行环境，准备缺失的依赖并打开 [播放器](http://127.0.0.1:4174/)。首次安装需要访问 PyPI 和 Hugging Face。
+
+也可在项目目录运行以下命令。
+
 ```powershell
-node server.mjs
+python start.py
 ```
 
-然后访问 `http://127.0.0.1:4173`。
+使用 `python start.py --prepare` 单独准备依赖，使用 `--port` 指定端口。已自行配置环境的用户仍可通过 `node server.mjs --port 4174` 启动。
 
 ## 依赖
 
-默认使用 `C:\Users\user\AppData\Local\Programs\ffmpeg\bin\ffmpeg.exe`。如果 FFmpeg 位于其他位置，可在启动服务前设置 `FFMPEG_PATH`。
+启动脚本优先使用系统的 Node.js 20+ 和 FFmpeg，缺少时安装固定版本的 `nodejs-wheel` 和 `imageio-ffmpeg`。语音依赖见 [requirements.txt](./requirements.txt)，由脚本装入 `.venv`。前端包含本地 hls.js。也可以通过 `FFMPEG_PATH`、`HFUT_PYTHON` 指定程序路径。
+
+[SenseVoice INT8](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07) 的模型及词表合计约 240 MB。脚本复用同版本 Hugging Face 缓存，或下载到用户目录的 `.cache/hfut-player` 并校验 SHA-256。已下载这两个文件时可设置 `HFUT_ASR_MODEL` 指向它们所在的目录。课堂音频和转写内容在本机处理，模型、运行时和课程文件都排除在 Git 之外。
 
 直播列表需要平台登录 Token。Token 只保存在浏览器本地存储中，并由本地 Node 服务代请求平台接口，不写入项目文件。
 
@@ -56,12 +61,18 @@ HFUT CAS 只允许固定白名单服务回调，`127.0.0.1` 没有注册为 OAut
 
 播放器通过 [replay.js](./replay.js) 自动识别 HLS 或 MP4。详细字段和验证方式见 [docs/REPLAY-FORMAT.md](./docs/REPLAY-FORMAT.md)。
 
-回放音视频增强实现见 [replay-audio.js](./replay-audio.js) 和 [replay-subtitles.js](./replay-subtitles.js)。实测平台当前回放没有远程 SRT/VTT 资源，`resource.hasVoiceText=false`，因此不生成伪造字幕，只支持用户导入本地字幕。详细结论见 [docs/REPLAY-AV.md](./docs/REPLAY-AV.md)。
+## 回放操作
+
+- 有两路视频时默认以 PPT 为主画面，教室显示在播放器内的小窗。按 1、2、3、4 切换双屏、投影、教室和画中画。方向键前后跳转 5 秒，F 切换全屏。
+- 在画中画模式点「⇄ 互换」或按 X，教室成为主画面，PPT 缩到小窗。此时会停止追焦，以当前焦点为中心放大到 1.3 倍。点按画面可重新取景。再次互换会恢复教室小窗原来的追焦设置。
+- 拖动小窗会吸附到四角，双击或双指缩放可调整大小。点按教室画面锁定焦点，手动放大可调至 3 倍。重新打开「自动追焦」恢复跟随。多人活动时可能误跟随，静止时小窗优先取景讲台。
+- 「CC」控制所有布局的字幕。回放优先加载平台 SRT/VTT，缺失时自动从教室 MP4 预读 12 秒音频，在本地生成带时间戳的字幕。拖动后会重新识别当前位置。远场录音、口音和公式可能导致错词。
+- 在「学科词库」选择自动匹配或手动指定学科，展开「术语关联权重」查看当前排序。课程别名、术语组和基础权重见 [course-terms.js](./course-terms.js)。相邻片段中出现的术语和同组词会获得更高的权重。更多实现细节见 [回放音视频增强](./docs/REPLAY-AV.md)。
 
 ## 验证
 
 ```powershell
-node --test tests/replay-probe.mjs
+npm test
 ```
 
 真实接口和媒体探测：

@@ -52,7 +52,7 @@ data.statusName=已结束
 NO_REMOTE_SUBTITLES
 ```
 
-本地字幕继续通过用户导入的 SRT/VTT 文本或文件使用。
+这时播放台默认启用本地语音转写，也可导入 SRT/VTT 文件。
 
 ## 音频结构实测
 
@@ -70,12 +70,21 @@ NO_REMOTE_SUBTITLES
 | `PPT` | -91.0 dB | -90.3 dB |
 | `TEACHER` | -18.6 dB | -6.1 dB |
 
-该抽样与可见 PPT 画面、隐藏教师音轨的结构一致。实际页面应：
+PPT 视频提供回放时钟。每次选课时新建独立的教师视频，教室画面显示与否由布局决定。双屏、单屏、画中画共用这两路媒体。切换布局保留播放位置、音量和降噪模式。漂移超过 0.05 秒时以最多 4% 的速率差追赶，达到 0.35 秒时直接对齐。缓冲和跳转会暂停跟随轨道。
 
-- 使用一个可见 `<video>` 播放 `PPT`。
-- 使用一个隐藏 `<video>` 播放 `TEACHER`，并保持其 `crossOrigin="anonymous"`、`preload="auto"`、`muted=false`。
-- 切换可见 PPT/教师画面时，只切换可见视频的源，隐藏的教师音轨继续播放，不跟随可见通道反复重载。
-- 可见视频作为同步主时钟。时间差达到 0.75 秒时硬 seek；0.08 到 0.75 秒之间对教师视频做最多 4% 的临时速率修正；回到 0.08 秒以内后恢复基础播放速率。
+## 画面和语音
+
+[replay-view.js](../replay-view.js) 管理画中画拖动、吸附、双指缩放以及共用进度条。小窗位于播放器内。全屏覆盖整个播放器，包括字幕和布局按钮。
+
+「⇄ 互换」和 X 键只交换主画面与小窗的位置，两路视频保留原来的播放时钟、音频和字幕。教室切到主画面时，停止运动追踪，固定当前取景中心并以 1.3 倍显示。取景靠近边缘时会向内调整以免出现黑边。点按可重新选取焦点，收起 PPT 仍保持取景。再次互换时恢复小窗原有的追焦开关和缩放设置。
+
+[replay-vision.js](../replay-vision.js) 在 96 × 54 的预览上跟踪连续运动，忽略整体曝光变化和边缘噪点。小窗在缺少稳定目标时默认以 1.55 倍取景前方讲台，运动跟随可达 2.4 倍。多人移动时可点按目标锁定并调至 3 倍。WebGL 使用 12 点边缘自适应空间重建，720p 输入通常以 1080p 画布渲染。缺少 WebGL 时仍可用 Canvas 2D 放大。媒体无法读取像素时显示原视频。
+
+[speech-captions.js](../speech-captions.js) 在全局字幕开启时优先加载平台字幕。缺失或加载失败时，向本机请求当前 12 秒片段及下一段。跳转、切换字幕来源或退出回放会取消过时请求。导入 SRT/VTT 后也可切回自动转写。
+
+[speech.mjs](../speech.mjs) 使用平台详情中的 MP4 地址，由 FFmpeg 解出 16 kHz 单声道音频。直播桥接模式会在平台字幕空缺时读取本地教室分片。语音处理进程运行 SenseVoice INT8，按时间戳、标点、停顿拆分短句，空闲三分钟后退出。
+
+学科词库由 [course-terms.js](../course-terms.js) 维护。课程名按最长别名匹配。组内每命中一个不同术语加 0.12，最多加 0.24，原词另加 0.12。得分用于排序，可能超过 1。选取排名前 12 的候选词，中文只校正至少三字、拼音一致且最多差一个字的术语。英文词组可修复遗漏的空格。用户导入的字幕和平台原文直接显示。
 
 ## 引入方式
 
@@ -85,9 +94,13 @@ NO_REMOTE_SUBTITLES
 <script src="./replay.js"></script>
 <script src="./replay-audio.js"></script>
 <script src="./replay-subtitles.js"></script>
+<script src="./replay-vision.js"></script>
+<script src="./replay-view.js"></script>
+<script src="./course-terms.js"></script>
+<script src="./speech-captions.js"></script>
 ```
 
-两个模块都以普通脚本运行，不依赖打包器或第三方库。
+这些模块都以普通脚本运行。浏览器端无需打包，本地语音识别环境可通过启动脚本准备。
 
 ## ReplayAudioMixer
 
@@ -125,70 +138,12 @@ const mixer = new window.ReplayAudioMixer({
 | 模式 | 实际处理 |
 | --- | --- |
 | `original` | Web Audio 原声旁路，不做 EQ、压缩或噪声门 |
-| `standard` | 高通、低通、低中频和 2.6 kHz 附近人声 EQ、压缩、限幅、AudioWorklet 噪声门 |
-| `strong` | 更窄频带、更明显的人声 EQ、更强压缩和更积极的噪声门阈值 |
+| `standard` | 高通、低通、低中频和 2.6 kHz 附近人声 EQ、分频降噪、压缩、限幅 |
+| `strong` | 更窄频带、更明显的人声 EQ、更强压缩和更高的分频降噪强度 |
 
 也可使用中文别名 `原声`、`标准增强`、`强增强`。
 
-标准模式和强模式使用真实 DSP 链：
-
-```text
-MediaElementSource
-  -> highpass
-  -> low-mid EQ
-  -> presence EQ
-  -> high shelf
-  -> lowpass
-  -> AudioWorklet noise gate
-  -> compressor
-  -> limiter
-  -> destination
-```
-
-AudioWorklet 模块由模块内处理器源码动态建立，不依赖额外文件。若浏览器不支持 Web Audio、`AudioWorklet` 或跨域媒体源，模块自动回到直接播放教师视频音频的降级路径。`getStats()` 会返回：
-
-```js
-{
-  effectiveMode: "fallback-original",
-  webAudio: false,
-  dspReady: false,
-  noiseGate: "unavailable",
-  fallbackReason: "..."
-}
-```
-
-这时不会声称正在进行降噪或增强。
-
-推荐接入：
-
-```js
-const mixer = new window.ReplayAudioMixer({
-  visibleVideo: channels.screen.video,
-  audioVideo: classroomVideo,
-  mode: "standard",
-});
-
-await mixer.play();
-
-mixer.seek(120);
-mixer.setPlaybackRate(1.25);
-await mixer.setMode("strong");
-console.log(mixer.getStats());
-```
-
-切换可见通道时保持教师音频：
-
-```js
-await replay.setChannel("教师", {
-  autoPlay: true,
-  preserveTime: true,
-});
-
-// classroomVideo 的源仍然指向 TEACHER 音轨。
-// visibleVideo 的 play/pause/seek/ratechange 事件会驱动 mixer。
-```
-
-不要把同一个视频元素同时传给 `visibleVideo` 和 `audioVideo`。控制器会拒绝该配置并返回 `SEPARATE_VIDEOS_REQUIRED`。
+标准和强模式使用 AudioWorklet 对重叠窗进行频域分析，分频段更新背景噪声估计，并平滑调整衰减幅度。随后经过压缩、限幅和峰值保护。原声旁路与处理链切换时渐变音量。工作线程不可用时保留教师原声并标明降级状态。
 
 ## ReplaySubtitleController
 

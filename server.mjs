@@ -10,14 +10,16 @@ import {
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import "./replay.js";
+import { ClassroomSpeech } from "./speech.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const runtimeRoot = join(root, "runtime", "hls");
 const mediaServer = "172.31.241.177:1935";
 const platformBase = "http://172.31.241.28:8443";
 const portalBase = "https://one.hfut.edu.cn";
-const ffmpegPath = process.env.FFMPEG_PATH
-  || "C:\\Users\\user\\AppData\\Local\\Programs\\ffmpeg\\bin\\ffmpeg.exe";
+const ffmpegPath = process.env.FFMPEG_PATH || "ffmpeg";
+const speech = new ClassroomSpeech(ffmpegPath);
 const args = process.argv.slice(2);
 const portArgumentIndex = args.findIndex((value) => value === "--port");
 const requestedPort = portArgumentIndex >= 0 ? Number(args[portArgumentIndex + 1]) : 4173;
@@ -58,7 +60,7 @@ const voiceFilters = {
     "aresample=async=1:first_pts=0",
     "highpass=f=85",
     "lowpass=f=10000",
-    "afftdn=nr=12:nf=-30",
+    "afftdn=nr=10:nf=-48:tn=1:gs=5",
     "equalizer=f=220:t=q:w=1:g=-2.5",
     "equalizer=f=3200:t=q:w=1.2:g=3.5",
     "acompressor=threshold=0.06:ratio=3:attack=5:release=120:makeup=1.6",
@@ -68,7 +70,7 @@ const voiceFilters = {
     "aresample=async=1:first_pts=0",
     "highpass=f=100",
     "lowpass=f=9000",
-    "afftdn=nr=18:nf=-28",
+    "afftdn=nr=17:nf=-43:tn=1:gs=8",
     "equalizer=f=200:t=q:w=1:g=-3.5",
     "equalizer=f=3000:t=q:w=1.1:g=4.5",
     "acompressor=threshold=0.05:ratio=4:attack=4:release=100:makeup=2",
@@ -293,6 +295,7 @@ function authStatus() {
 }
 
 function resetAuthState() {
+  speech.clear();
   authState.sessionId = null;
   authState.portalToken = null;
   authState.platformToken = null;
@@ -601,9 +604,29 @@ async function handleRequest(request, response) {
       const result = await platformPost("/api/c/live/detail", {
         id: String(body.id ?? ""),
       }, body.token || authState.platformToken);
+      if (result.success && Number(result.data?.status) === 3) {
+        speech.remember(globalThis.ReplayController.normalize(result.data));
+      }
       sendJson(response, 200, result);
     } catch (error) {
       sendJson(response, 502, { success: false, msg: error.message });
+    }
+    return;
+  }
+
+  if (requestPath === "/api/transcribe" && request.method === "POST") {
+    const abort = new AbortController();
+    response.on("close", () => abort.abort());
+    try {
+      if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) {
+        sendJson(response, 403, { error: "请在本机播放器中使用转写" });
+        return;
+      }
+      const body = await readJsonBody(request);
+      const result = await speech.transcribe(body, bridge, abort.signal);
+      if (!response.destroyed) sendJson(response, 200, result);
+    } catch (error) {
+      if (!response.destroyed) sendJson(response, 503, { error: error.message });
     }
     return;
   }
@@ -648,3 +671,4 @@ process.on("SIGTERM", () => {
 });
 
 process.on("exit", stopBridge);
+process.on("exit", () => speech.clear());

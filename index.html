@@ -41,7 +41,7 @@
         <section class="viewer" aria-label="直播画面">
           <div class="viewer-toolbar">
             <div>
-              <p class="eyebrow">LIVE EDGE</p>
+              <p class="eyebrow" id="viewerMode">LIVE EDGE</p>
               <p class="session-title" id="sessionTitle">课堂实时画面</p>
             </div>
 
@@ -49,11 +49,13 @@
               <button type="button" data-layout="split" class="is-active" aria-pressed="true">双屏</button>
               <button type="button" data-layout="screen" aria-pressed="false">投影</button>
               <button type="button" data-layout="classroom" aria-pressed="false">教室</button>
+              <button type="button" data-layout="pip" aria-pressed="false">画中画</button>
+              <button type="button" id="pipSwap" title="互换主画面与小窗 (X)" hidden>⇄ 互换</button>
             </div>
           </div>
 
           <div class="stage is-split" id="stage">
-            <article class="channel" data-channel="screen">
+            <article class="channel" data-channel="screen" id="screenPanel">
               <div class="video-wrap">
                 <video
                   id="screenVideo"
@@ -88,7 +90,7 @@
               </footer>
             </article>
 
-            <article class="channel" data-channel="classroom">
+            <article class="channel" data-channel="classroom" id="roomPanel">
               <div class="video-wrap">
                 <video
                   id="classroomVideo"
@@ -98,6 +100,11 @@
                   preload="auto"
                   aria-label="教室全景"
                 ></video>
+                <div class="pip-tools">
+                  <button type="button" id="pipClose" aria-label="收起小窗" title="收起小窗">×</button>
+                  <button type="button" id="pipSize" aria-label="切换小窗大小" title="切换小窗大小">⤢</button>
+                  <button type="button" id="pipExpand" aria-label="展开小窗" title="展开小窗">▣</button>
+                </div>
                 <div class="channel-badge">
                   <span class="channel-dot"></span>
                   <span>教室全景</span>
@@ -124,19 +131,15 @@
             </article>
           </div>
 
-          <div class="replay-bar" id="replayBar" hidden>
-            <div class="replay-meta">
-              <span>课堂回放</span>
-              <strong id="replayTitle">选择回放</strong>
-            </div>
-            <div class="replay-channel-list" id="replayChannelList"></div>
-            <select id="replayQuality" class="replay-quality" aria-label="回放清晰度" hidden></select>
-            <button type="button" class="replay-exit" id="exitReplayButton">退出回放</button>
-          </div>
-
           <div class="subtitle-strip" id="subtitleStrip" data-state="idle">
             <span id="subtitleStatus">字幕未连接</span>
-            <p id="subtitleText">选择课程后接收实时字幕</p>
+            <p id="subtitleText" aria-live="polite">选择课程后接收实时字幕</p>
+          </div>
+
+          <div class="replay-bar" id="replayBar" hidden>
+            <output id="replayElapsed" for="replaySeek">00:00:00</output>
+            <input type="range" id="replaySeek" aria-label="回放进度" min="0" max="1" step="0.1" value="0" />
+            <span id="replayInfoDuration">--</span>
           </div>
 
           <div class="transport">
@@ -152,6 +155,21 @@
 
             <div class="transport-meta">
               <span id="transportStatus">RTMP 直拉 · 本地 1 秒分片</span>
+              <div class="replay-options">
+                <button type="button" id="replayMute" aria-label="静音" aria-pressed="false">声音</button>
+                <input type="range" aria-label="教室音量" id="replayVolume" min="0" max="1" step="0.01" value="1" />
+                <select id="replaySpeed" aria-label="回放倍速">
+                  <option value="0.5">0.5×</option>
+                  <option value="0.75">0.75×</option>
+                  <option value="1" selected>1×</option>
+                  <option value="1.25">1.25×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="1.75">1.75×</option>
+                  <option value="2">2×</option>
+                </select>
+                <select id="replayQuality" aria-label="回放清晰度" hidden></select>
+              </div>
+              <button type="button" class="icon-button" id="captionsToggle" aria-label="字幕" title="字幕" aria-pressed="true">CC</button>
               <button
                 type="button"
                 class="icon-button"
@@ -167,29 +185,28 @@
 
         <aside class="control-panel" aria-label="播放控制">
           <section class="replay-info" id="replayInfoPanel" hidden>
-            <p class="eyebrow">VOD REPLAY</p>
-            <h2 id="replayInfoTitle">课堂回放</h2>
-            <div class="replay-info-grid">
-              <div>
-                <span>时长</span>
-                <strong id="replayInfoDuration">--</strong>
+            <h2>回放设置</h2>
+            <div class="replay-tool-group" id="visionPanel">
+              <div class="replay-tool-heading">
+                <span>教室画面</span>
+                <strong id="visionStatus">自动</strong>
               </div>
-              <div>
-                <span>通道</span>
-                <strong id="replayInfoChannel">--</strong>
-              </div>
-              <div>
-                <span>清晰度</span>
-                <strong id="replayInfoQuality">--</strong>
-              </div>
-              <div>
-                <span>格式</span>
-                <strong>MP4 · H.264 · AAC</strong>
-              </div>
+              <label class="switch-row">
+                <span>自动追焦</span>
+                <input type="checkbox" id="autoFocus" checked />
+                <i aria-hidden="true"></i>
+              </label>
+              <label class="switch-row">
+                <span>实时超分</span>
+                <input type="checkbox" id="enhanceRoom" checked />
+                <i aria-hidden="true"></i>
+              </label>
+              <label class="zoom-row">放大
+                <input type="range" min="1" max="3" step="0.1" value="1" id="roomZoom" />
+                <output id="roomZoomValue" for="roomZoom">1.0×</output>
+              </label>
+              <p id="visionHint">点按教室画面锁定焦点，打开自动追焦可恢复跟随。</p>
             </div>
-            <p class="replay-info-note">
-              回放使用平台原始 MP4，支持拖动、暂停和倍速；直播低延迟桥接已暂停。
-            </p>
 
             <div class="replay-tool-group">
               <div class="replay-tool-heading">
@@ -208,7 +225,14 @@
                 <span>字幕</span>
                 <strong id="replaySubtitleState">检查平台字幕</strong>
               </div>
-              <select id="replaySubtitleTrack" class="replay-subtitle-track" hidden></select>
+              <select id="replaySubtitleTrack" aria-label="字幕来源" class="replay-subtitle-track"></select>
+              <label class="subject-picker">学科词库
+                <select id="replaySubject" aria-label="学科词库"></select>
+              </label>
+              <details id="subjectTerms">
+                <summary>术语关联权重</summary>
+                <p></p>
+              </details>
               <div class="replay-subtitle-actions">
                 <button type="button" id="importReplaySubtitle">导入字幕</button>
                 <input
@@ -429,6 +453,10 @@
     <script src="./replay.js"></script>
     <script src="./replay-audio.js"></script>
     <script src="./replay-subtitles.js"></script>
+    <script src="./replay-vision.js"></script>
+    <script src="./replay-view.js"></script>
+    <script src="./course-terms.js"></script>
+    <script src="./speech-captions.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

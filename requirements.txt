@@ -1,0 +1,4 @@
+sherpa-onnx==1.12.39
+sherpa-onnx-core==1.12.39
+pypinyin==0.55.0
+numpy==2.0.2
