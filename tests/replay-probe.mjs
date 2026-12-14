@@ -4,7 +4,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const liveId = process.env.REPLAY_LIVE_ID || "af123ab4c2b8438286a71973099a848d";
+const liveId = process.env.REPLAY_LIVE_ID?.trim();
 const platformToken = process.env.PLATFORM_TOKEN || "";
 const platformBase = process.env.PLATFORM_BASE || "http://172.31.241.28:8443";
 const localBase = process.env.LOCAL_BASE || "http://127.0.0.1:4174";
@@ -135,6 +135,10 @@ function publicDetailOptions() {
   return {
     liveId,
     endpoint: `${localBase}/api/platform/live-detail`,
+    fetchImpl: (url, options) => fetch(url, {
+      ...options,
+      headers: { ...options.headers, Origin: new URL(localBase).origin },
+    }),
   };
 }
 
@@ -299,6 +303,7 @@ test("uses the injected hls.js implementation for HLS sources", async () => {
 });
 
 test("probes the real replay detail and media URL", { skip: !runLiveProbe }, async () => {
+  assert.ok(liveId, "Set REPLAY_LIVE_ID to a replay you are authorized to view.");
   const ReplayController = await getReplayApi();
   const detail = await ReplayController.fetchDetail(liveId, publicDetailOptions());
   const normalized = ReplayController.normalize(detail);

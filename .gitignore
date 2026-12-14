@@ -6,3 +6,13 @@ __pycache__/
 .venv/
 .DS_Store
 Thumbs.db
+.env
+.env.*
+!.env.example
+*.har
+*.cookies
+cookies.txt
+storageState.json
+HFUTClassPlayer/
+*.mp4
+*.m3u8

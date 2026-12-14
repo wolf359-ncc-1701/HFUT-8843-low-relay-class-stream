@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "description": "HFUT classroom low-latency RTMP bridge with CAS-assisted live directory",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test tests/replay-av-integration.test.mjs tests/replay-av.test.mjs tests/replay-probe.mjs tests/replay-vision.test.mjs tests/replay-dsp.test.mjs tests/speech.test.mjs"
+    "test": "node --test tests/campus-login.test.mjs tests/replay-av-integration.test.mjs tests/replay-av.test.mjs tests/replay-probe.mjs tests/replay-vision.test.mjs tests/replay-dsp.test.mjs tests/speech.test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
   }
 }

@@ -336,7 +336,7 @@
             </summary>
             <div class="source-body">
               <label for="streamCode">媒体流 ID</label>
-              <input id="streamCode" type="text" spellcheck="false" value="bab94f4f57f25f56f4db17e0439b303c" />
+              <input id="streamCode" type="text" spellcheck="false" placeholder="选择课程或输入媒体流 ID" />
               <p>媒体服务器：<code>172.31.241.177:1935</code></p>
               <button type="button" id="applySource">重新连接</button>
             </div>
@@ -385,7 +385,7 @@
           <span>HFUT 身份</span>
           <strong id="authUserLabel">未登录</strong>
         </div>
-        <button type="button" id="drawerCasLogin">CAS 登录</button>
+        <button type="button" id="drawerCasLogin">退出登录</button>
       </div>
 
       <div class="list-tabs" role="tablist" aria-label="直播状态">
@@ -406,44 +406,59 @@
       </label>
 
       <div class="live-list" id="liveList">
-        <div class="list-empty">输入平台 Token 后加载列表</div>
+        <div class="list-empty">请先登录 HFUT</div>
       </div>
 
       <p class="list-message" id="listMessage"></p>
     </aside>
 
-    <div class="auth-gate" id="authGate" hidden>
+    <div class="auth-gate" id="authGate" role="dialog" aria-modal="true" aria-labelledby="authTitle" hidden>
       <section class="auth-card" aria-labelledby="authTitle">
         <div class="auth-mark">
           <span>HFUT</span>
           <span>CAS</span>
         </div>
-        <p class="eyebrow">UNIFIED IDENTITY</p>
-        <h2 id="authTitle">登录后载入课堂直播</h2>
-        <p class="auth-copy">
-          通过学校统一身份认证进入官方门户，再从“课程点播”把登录链接带回播放器。
-        </p>
-
-        <button type="button" class="auth-primary" id="casLoginButton">
-          打开 HFUT CAS 登录
-        </button>
-
-        <label class="auth-import" for="loginUrlInput">
-          <span>课程点播链接</span>
-          <input
-            id="loginUrlInput"
-            type="text"
-            spellcheck="false"
-            placeholder="http://172.31.241.28:8443/login-auto?token=..."
-          />
+        <h2 id="authTitle">登录课堂直播</h2>
+        <label class="auth-mode">登录方式
+          <select id="authMode">
+            <option value="auto" selected>登录本地播放器</option>
+            <option value="browser">仅打开学校网页（备用）</option>
+          </select>
         </label>
-
-        <div class="auth-actions">
-          <button type="button" id="importLoginButton">导入并加载</button>
-          <button type="button" id="clipboardLoginButton">从剪贴板导入</button>
+        <p class="auth-copy" id="authHelp">请在弹出的学校窗口完成认证。课程列表加载后，回到这里选课和播放。</p>
+        <button type="button" class="auth-primary" id="casLoginButton">使用 HFUT 统一身份认证</button>
+        <div class="auth-remembrance" id="rememberRow">
+          <label><input type="checkbox" id="rememberLogin" checked> 下次自动登录</label>
+          <button type="button" id="forgetLogin" hidden>清除本机登录状态</button>
         </div>
-
-        <p class="auth-message" id="authMessage"></p>
+        <p class="remember-note" id="rememberNote">仅在个人电脑上开启。学校登录有效时自动恢复，不保存门户密码。</p>
+        <p class="auth-message" id="authMessage" role="status" aria-live="polite"></p>
+        <div class="auth-recovery">
+          <button type="button" id="authFocus" hidden>显示登录窗口</button>
+          <a id="authDirect" href="https://one.hfut.edu.cn/" target="_blank" rel="noopener noreferrer" hidden>仅在新标签页打开学校网页</a>
+        </div>
+        <section class="vpn-section" aria-labelledby="vpnTitle">
+          <h3 id="vpnTitle">校外 WebVPN <small>仅学校网页</small></h3>
+          <p>校外入口暂不接入本地播放器。直播能否播放取决于学校支持。</p>
+          <div class="vpn-actions">
+            <button type="button" id="vpnLive">校外直播</button>
+            <button type="button" id="vpnReplay">校外回放</button>
+          </div>
+          <details>
+            <summary>没有找到课程？</summary>
+            <p>在 <a href="https://webvpn.hfut.edu.cn/login" target="_blank" rel="noopener noreferrer">学校 WebVPN</a> 内选择“课程点播”或“录播平台”，也可从“综合信息门户”进入。若学校提供网址访问框，可在其中输入教务处公布的录播地址。</p>
+            <code>http://172.31.241.28:8443/portal</code>
+          </details>
+        </section>
+        <details class="auth-alternative">
+          <summary>手动导入校内课程列表</summary>
+          <p class="auth-copy">请先连接校园网。也可<a href="https://one.hfut.edu.cn/" target="_blank" rel="noopener noreferrer">打开官方门户</a>，点“课程点播”，将学校提供的登录链接粘贴到这里。请勿填写学号或密码。</p>
+          <form class="auth-import" id="manualLogin" autocomplete="off">
+            <label for="loginUrlInput">课程点播登录链接</label>
+            <input id="loginUrlInput" type="url" autocomplete="off" spellcheck="false" required placeholder="粘贴课程点播链接" />
+            <button type="submit" id="importLoginButton">导入并进入直播列表</button>
+          </form>
+        </details>
       </section>
     </div>
 
@@ -457,6 +472,7 @@
     <script src="./replay-view.js"></script>
     <script src="./course-terms.js"></script>
     <script src="./speech-captions.js"></script>
+    <script src="./auth-flow.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

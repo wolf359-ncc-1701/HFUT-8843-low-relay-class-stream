@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { CampusLogin, loginUrl, platform as platformBase } from "./campus-login.mjs";
 import {
   createReadStream,
   existsSync,
@@ -16,14 +16,13 @@ import { ClassroomSpeech } from "./speech.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const runtimeRoot = join(root, "runtime", "hls");
 const mediaServer = "172.31.241.177:1935";
-const platformBase = "http://172.31.241.28:8443";
-const portalBase = "https://one.hfut.edu.cn";
 const ffmpegPath = process.env.FFMPEG_PATH || "ffmpeg";
 const speech = new ClassroomSpeech(ffmpegPath);
 const args = process.argv.slice(2);
 const portArgumentIndex = args.findIndex((value) => value === "--port");
 const requestedPort = portArgumentIndex >= 0 ? Number(args[portArgumentIndex + 1]) : 4173;
 const port = Number.isFinite(requestedPort) ? requestedPort : 4173;
+const campus = new CampusLogin({ playerPort: port });
 
 const contentTypes = {
   ".css": "text/css; charset=utf-8",
@@ -45,15 +44,7 @@ const bridge = {
   logs: {},
 };
 
-const authState = {
-  sessionId: null,
-  portalToken: null,
-  platformToken: null,
-  user: null,
-  serviceNames: [],
-  error: null,
-  updatedAt: null,
-};
+const authState = { platformToken: null, user: null };
 
 const voiceFilters = {
   standard: [
@@ -276,164 +267,42 @@ function startBridge(streamCode, voiceEnhance = "standard") {
   return bridgeStatus();
 }
 
-function cleanPlatformToken(rawToken) {
-  const raw = String(rawToken ?? "").trim();
-  const match = raw.match(/Token=([A-Za-z0-9]+)/i)
-    || raw.match(/JSESSIONID=([A-Za-z0-9]+)/i);
-  return match ? match[1] : raw.split(";")[0].trim();
-}
-
 function authStatus() {
   return {
-    authenticated: Boolean(authState.platformToken),
-    portalAuthenticated: Boolean(authState.portalToken),
-    user: authState.user,
-    serviceNames: authState.serviceNames,
-    error: authState.error,
-    updatedAt: authState.updatedAt,
+    authenticated: campus.ready || Boolean(authState.platformToken),
+    phase: campus.phase,
+    mode: campus.attempt?.mode ?? "campus",
+    remembered: Boolean(campus.profiles.current),
+    restoring: Boolean(campus.busy && campus.attempt?.silent),
+    openingPlayer: Boolean(campus.attempt?.openingPlayer),
+    playerOpen: campus.playerOpen,
+    busy: campus.busy,
+    user: campus.ready ? { realName: "HFUT 统一身份认证" } : authState.user,
   };
 }
 
 function resetAuthState() {
+  campus.stop();
+  stopBridge();
   speech.clear();
-  authState.sessionId = null;
-  authState.portalToken = null;
   authState.platformToken = null;
   authState.user = null;
-  authState.serviceNames = [];
-  authState.error = null;
-  authState.updatedAt = null;
 }
 
-function localCallbackUrl(request) {
-  const host = request.headers.host || `127.0.0.1:${port}`;
-  return `http://${host}/auth/callback`;
-}
-
-async function createPortalLoginUrl(callbackUrl) {
-  const requestUrl = new URL("/api/auth/oauth/loginUrl", portalBase);
-  requestUrl.searchParams.set("type", "portal");
-  requestUrl.searchParams.set("redirect", callbackUrl);
-  const response = await fetch(requestUrl, { signal: AbortSignal.timeout(12000) });
-  const data = await response.json();
-  if (data.code !== 1 || !data.data) {
-    throw new Error(data.msg || "HFUT CAS login URL unavailable");
-  }
-  return data.data;
-}
-
-async function exchangePortalCode(code, callbackUrl) {
-  const requestUrl = new URL("/api/auth/oauth/getToken", portalBase);
-  requestUrl.searchParams.set("type", "portal");
-  requestUrl.searchParams.set("redirect", callbackUrl);
-  requestUrl.searchParams.set("code", code);
-  const response = await fetch(requestUrl, { signal: AbortSignal.timeout(15000) });
-  const data = await response.json();
-  if (data.code !== 1 || !data.data) {
-    throw new Error(data.msg || "HFUT CAS code exchange failed");
-  }
-  return data.data;
-}
-
-async function portalGet(path, portalToken) {
-  const response = await fetch(`${portalBase}${path}`, {
-    headers: {
-      "Authorization": `Bearer ${portalToken}`,
-      "Accept": "application/json",
-      "User-Agent": "Mozilla/5.0 CampusLiveLocalPlayer/1.0",
-    },
-    signal: AbortSignal.timeout(15000),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.msg || `Portal HTTP ${response.status}`);
-  return data;
-}
-
-function collectServiceCandidates(value, output = []) {
-  if (!value) return output;
-  if (Array.isArray(value)) {
-    value.forEach((item) => collectServiceCandidates(item, output));
-    return output;
-  }
-  if (typeof value === "object") {
-    const label = String(value.name || value.title || value.appName || value.serviceName || "");
-    const url = String(value.url || value.href || value.link || value.targetUrl || value.appUrl || "");
-    if (label || url) {
-      output.push({ ...value, _label: label, _url: url });
+function extractPlatformToken(value) {
+  const raw = String(value || "").trim();
+  if (/^[A-Fa-f0-9]{32}$/.test(raw)) return raw;
+  try {
+    const url = new URL(raw);
+    if (url.origin === platformBase && url.pathname === "/login-auto") {
+      return url.searchParams.get("token");
     }
-    Object.values(value).forEach((item) => {
-      if (item && typeof item === "object") collectServiceCandidates(item, output);
-    });
-  }
-  return output;
-}
-
-function extractPlatformToken(rawValue) {
-  const value = String(rawValue || "");
-  const match = value.match(/[?&]token=([A-Fa-f0-9]{32})/)
-    || value.match(/\b([A-Fa-f0-9]{32})\b/);
-  return match ? match[1].toUpperCase() : "";
-}
-
-async function resolvePlatformToken(portalToken) {
-  const endpointPaths = [
-    "/api/aggr/aggrlightapp/getMyServiceList?pcCode=PC_CAMPUS_PORTAL",
-    "/api/aggr/aggrlightapp/getAggrLightappMsg?pcCode=PC_CAMPUS_PORTAL",
-  ];
-
-  const payloads = [];
-  for (const path of endpointPaths) {
-    try {
-      payloads.push(await portalGet(path, portalToken));
-    } catch {
-      // The portal variants differ between deployments; try the next endpoint.
-    }
-  }
-
-  const candidates = payloads.flatMap((payload) => collectServiceCandidates(payload.data ?? payload));
-  authState.serviceNames = [...new Set(candidates.map((item) => item._label).filter(Boolean))].slice(0, 40);
-
-  for (const candidate of candidates) {
-    const directToken = extractPlatformToken(candidate._url);
-    if (directToken) return directToken;
-  }
-
-  const teachingCandidates = candidates.filter((candidate) => {
-    const haystack = `${candidate._label} ${candidate._url}`;
-    return /课程|点播|直播|教学|class|live|vod/i.test(haystack);
-  });
-
-  for (const candidate of teachingCandidates) {
-    const clickId = candidate.code
-      || candidate.appCode
-      || candidate.lightappCode
-      || candidate.id
-      || candidate.appId
-      || candidate.lightappId;
-    if (!clickId) continue;
-
-    try {
-      const clickData = await portalGet(
-        `/api/aggr/aggrlightapp/lightappClick?code=${encodeURIComponent(clickId)}&pcCode=PC_CAMPUS_PORTAL`,
-        portalToken,
-      );
-      const clickCandidates = collectServiceCandidates(clickData.data ?? clickData);
-      for (const clickCandidate of clickCandidates) {
-        const token = extractPlatformToken(clickCandidate._url);
-        if (token) return token;
-      }
-      const rawToken = extractPlatformToken(JSON.stringify(clickData));
-      if (rawToken) return rawToken;
-    } catch {
-      // Continue through known services.
-    }
-  }
-
+  } catch { /* Invalid link. */ }
   return "";
 }
 
 function extractPlatformTokenOrThrow(value) {
-  const token = extractPlatformToken(value) || cleanPlatformToken(value);
+  const token = extractPlatformToken(value);
   if (!/^[A-Fa-f0-9]{32}$/.test(token)) {
     throw new Error("未找到有效的 32 位平台 Token");
   }
@@ -460,15 +329,14 @@ function sanitizeUser(user) {
 }
 
 async function platformPost(path, payload, token) {
-  const cleanedToken = cleanPlatformToken(token);
-  if (!cleanedToken) throw new Error("Missing platform token");
+  if (!token) throw new Error("请先登录");
 
   const response = await fetch(`${platformBase}${path}`, {
     method: "POST",
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
-      "Token": cleanedToken,
-      "Cookie": `Token=${cleanedToken}; JSESSIONID=${cleanedToken}`,
+      "Token": token,
       "User-Agent": "Mozilla/5.0 CampusLiveLocalPlayer/1.0",
     },
     body: JSON.stringify(payload),
@@ -487,6 +355,21 @@ async function platformPost(path, payload, token) {
     throw new Error(data.msg || `Platform returned HTTP ${response.status}`);
   }
   return data;
+}
+
+async function courseRequest(path, payload) {
+  if (campus.ready) {
+    const result = await campus.courses(path, payload);
+    if (result.expired) resetAuthState();
+    return result;
+  }
+  if (!authState.platformToken) return { success: false, expired: true, msg: "请重新登录" };
+  const result = await platformPost(path, payload, authState.platformToken);
+  if (!result.success && /未登录|重新登录|登录失效|登录超时/.test(result.msg)) {
+    resetAuthState();
+    return { success: false, expired: true, msg: "请重新登录" };
+  }
+  return result;
 }
 
 function serveBridgeAsset(pathname, response) {
@@ -536,20 +419,44 @@ async function handleRequest(request, response) {
 
   if (requestPath === "/auth/login") {
     try {
-      const loginUrl = await createPortalLoginUrl("https://one.hfut.edu.cn/home/index");
-      response.writeHead(302, { Location: loginUrl, "Cache-Control": "no-store" });
+      response.writeHead(302, { Location: await loginUrl(), "Cache-Control": "no-store" });
       response.end();
-    } catch (error) {
-      response.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
-      response.end(`HFUT CAS login unavailable: ${error.message}`);
+    } catch {
+      sendJson(response, 502, { msg: "无法打开 HFUT 认证入口，请检查校园网连接" });
     }
     return;
   }
 
-  if (requestPath === "/auth/callback") {
-    response.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-    response.end("HFUT CAS 未将本地地址列入授权回调白名单。请使用官方门户登录入口。");
-    return;
+  if ((requestPath.startsWith("/api/auth/") || requestPath.startsWith("/api/platform/")) && request.method === "POST") {
+    const local = ["127.0.0.1", "localhost"].map(host => host + ":" + port);
+    if (!local.includes(request.headers.host) || request.headers.origin !== "http://" + request.headers.host) {
+      return sendJson(response, 403, { msg: "请从本地播放器操作" });
+    }
+    const startMode = new Map([
+      ["/api/auth/start", "campus"],
+      ["/api/auth/remember", "campus"],
+      ["/api/auth/resume", "campus"],
+      ["/api/auth/webvpn-live", "live"],
+      ["/api/auth/webvpn-replay", "replay"],
+    ]).get(requestPath);
+    if (startMode) {
+      if (!campus.busy && !campus.ready && !authState.user) {
+        await campus.stop();
+        campus.start(startMode, {
+          remember: requestPath === "/api/auth/remember",
+          silent: requestPath === "/api/auth/resume",
+        });
+      }
+      return sendJson(response, 202, authStatus());
+    }
+    if (requestPath === "/api/auth/focus") {
+      await campus.focus();
+      return sendJson(response, 200, authStatus());
+    }
+    if (requestPath === "/api/auth/cancel") {
+      if (!campus.ready) campus.stop();
+      return sendJson(response, 200, authStatus());
+    }
   }
 
   if (requestPath === "/api/auth/status") {
@@ -558,6 +465,12 @@ async function handleRequest(request, response) {
   }
 
   if (requestPath === "/api/auth/logout" && request.method === "POST") {
+    try {
+      await campus.forget();
+    } catch {
+      resetAuthState();
+      return sendJson(response, 500, { success: false, msg: "专用浏览器目录清理失败，请关闭登录窗口后重试。" });
+    }
     resetAuthState();
     sendJson(response, 200, { success: true });
     return;
@@ -569,13 +482,10 @@ async function handleRequest(request, response) {
       const token = extractPlatformTokenOrThrow(body.value);
       const user = sanitizeUser(await validatePlatformToken(token));
       resetAuthState();
-      authState.sessionId = randomUUID();
       authState.platformToken = token;
       authState.user = user;
-      authState.updatedAt = new Date().toISOString();
-      sendJson(response, 200, { success: true, user, token: token });
+      sendJson(response, 200, { success: true, user });
     } catch (error) {
-      authState.error = error.message;
       sendJson(response, 400, { success: false, msg: error.message });
     }
     return;
@@ -584,13 +494,13 @@ async function handleRequest(request, response) {
   if (requestPath === "/api/platform/live-list" && request.method === "POST") {
     try {
       const body = await readJsonBody(request);
-      const result = await platformPost("/api/c/live/list", {
+      const result = await courseRequest("/api/c/live/list", {
         pageNo: Math.max(1, Number(body.pageNo) || 1),
         pageSize: Math.min(50, Math.max(1, Number(body.pageSize) || 30)),
         name: String(body.name ?? ""),
         status: Number(body.status) || 2,
         error: false,
-      }, body.token || authState.platformToken);
+      });
       sendJson(response, 200, result);
     } catch (error) {
       sendJson(response, 502, { success: false, msg: error.message });
@@ -601,9 +511,9 @@ async function handleRequest(request, response) {
   if (requestPath === "/api/platform/live-detail" && request.method === "POST") {
     try {
       const body = await readJsonBody(request);
-      const result = await platformPost("/api/c/live/detail", {
+      const result = await courseRequest("/api/c/live/detail", {
         id: String(body.id ?? ""),
-      }, body.token || authState.platformToken);
+      });
       if (result.success && Number(result.data?.status) === 3) {
         speech.remember(globalThis.ReplayController.normalize(result.data));
       }
@@ -660,15 +570,14 @@ server.listen(port, "127.0.0.1", () => {
   console.log(`LCARS live player: http://127.0.0.1:${port}`);
 });
 
-process.on("SIGINT", () => {
+async function shutdown() {
   stopBridge();
+  await campus.stop();
   process.exit(0);
-});
-
-process.on("SIGTERM", () => {
-  stopBridge();
-  process.exit(0);
-});
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
 
 process.on("exit", stopBridge);
+process.on("exit", () => campus.stop());
 process.on("exit", () => speech.clear());

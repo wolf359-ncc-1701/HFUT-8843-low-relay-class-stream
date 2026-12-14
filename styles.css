@@ -1479,6 +1479,9 @@ body.has-auth-gate {
 }
 
 .auth-card {
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  min-width: 0;
   width: min(460px, 100%);
   padding: 28px;
   border: 1px solid var(--line-strong);
@@ -1524,9 +1527,50 @@ body.has-auth-gate {
 .auth-copy {
   margin: 12px 0 20px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
 }
+
+.auth-mode, .auth-recovery {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.auth-mode { margin-top: 18px; flex-wrap: wrap; }
+.auth-mode select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  border-radius: 5px;
+}
+.auth-recovery button, .auth-recovery a {
+  color: var(--green);
+  background: transparent;
+  border: none;
+  padding: 10px 0 0;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.auth-recovery [hidden] { display: none; }
+.auth-remembrance:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 14px;
+  font-size: 14px;
+  gap: 8px;
+}
+.auth-remembrance input { accent-color: var(--green); vertical-align: middle; }
+.auth-remembrance button { color: var(--green); background: transparent; padding: 0; font-size: 13px; }
+.remember-note { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 6px 0; }
 
 .auth-primary {
   width: 100%;
@@ -1543,15 +1587,57 @@ body.has-auth-gate {
   filter: brightness(1.08);
 }
 
+.vpn-section {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.vpn-section h3 { color: var(--text); font-size: 15px; margin: 0; }
+.vpn-section small { margin-left: 5px; color: var(--green); font-weight: 400; }
+.vpn-section p { margin: 8px 0 12px; line-height: 1.6; }
+.vpn-section details { margin-top: 12px; }
+.vpn-section summary { cursor: pointer; }
+.vpn-section a { color: var(--green); }
+.vpn-section code { color: var(--text); user-select: all; overflow-wrap: anywhere; }
+.vpn-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vpn-actions button {
+  height: 38px;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+.vpn-actions button:hover:enabled { border-color: var(--green); }
+.vpn-actions button:disabled { opacity: .5; cursor: default; }
+
 .auth-import {
   margin-top: 16px;
   display: grid;
   gap: 6px;
 }
 
-.auth-import span {
+.auth-alternative {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 18px;
+  font-size: 13px;
   color: var(--muted);
-  font-size: 10px;
+}
+
+.auth-alternative summary {
+  cursor: pointer;
+}
+
+.auth-alternative a {
+  color: var(--green);
+}
+
+.auth-import label {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .auth-import input {
@@ -1566,14 +1652,7 @@ body.has-auth-gate {
   font-size: 10px;
 }
 
-.auth-actions {
-  margin-top: 9px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.auth-actions button {
+.auth-import button {
   height: 34px;
   border: 1px solid var(--line-strong);
   border-radius: 5px;
@@ -1583,16 +1662,23 @@ body.has-auth-gate {
   cursor: pointer;
 }
 
-.auth-actions button:hover {
+.auth-import button:hover {
   background: var(--surface-raised);
 }
 
 .auth-message {
-  min-height: 17px;
   margin: 12px 0 0;
-  color: var(--muted);
-  font-size: 10px;
+  color: var(--green);
+  font-size: 13px;
   line-height: 1.5;
+}
+
+.auth-message:empty {
+  display: none;
+}
+
+.auth-message[data-error="true"] {
+  color: #ffb294;
 }
 
 @keyframes spin {

@@ -78,11 +78,21 @@ const ui = {
   authGate: document.querySelector("#authGate"),
   authUserLabel: document.querySelector("#authUserLabel"),
   authMessage: document.querySelector("#authMessage"),
+  authMode: document.querySelector("#authMode"),
+  authHelp: document.querySelector("#authHelp"),
+  authFocus: document.querySelector("#authFocus"),
+  authDirect: document.querySelector("#authDirect"),
+  rememberLogin: document.querySelector("#rememberLogin"),
+  rememberRow: document.querySelector("#rememberRow"),
+  rememberNote: document.querySelector("#rememberNote"),
+  forgetLogin: document.querySelector("#forgetLogin"),
   casLoginButton: document.querySelector("#casLoginButton"),
+  vpnLive: document.querySelector("#vpnLive"),
+  vpnReplay: document.querySelector("#vpnReplay"),
   drawerCasLogin: document.querySelector("#drawerCasLogin"),
   loginUrlInput: document.querySelector("#loginUrlInput"),
   importLoginButton: document.querySelector("#importLoginButton"),
-  clipboardLoginButton: document.querySelector("#clipboardLoginButton"),
+  manualLogin: document.querySelector("#manualLogin"),
   subtitleStrip: document.querySelector("#subtitleStrip"),
   captionsToggle: document.querySelector("#captionsToggle"),
   subtitleStatus: document.querySelector("#subtitleStatus"),
@@ -112,7 +122,6 @@ const state = {
   liveItems: [],
   selectedLiveId: "",
   listLoading: false,
-  platformToken: localStorage.getItem("lcars-platform-token") || "",
   authenticated: false,
   subtitleSourceIp: "",
   subtitleSocket: null,
@@ -403,6 +412,8 @@ function updatePlayButton() {
 }
 
 function togglePlayback() {
+  if (!state.authenticated) return;
+  if (!state.replayController && !state.streamCode) return setDrawer(true);
   if (state.replayController) {
     if (state.replayAudioMixer) {
       if (channels.screen.video.paused && !state.replayAudioMixer.getStats().waitingForAudio) {
@@ -493,6 +504,10 @@ async function reconnect() {
   stopLiveCaptions();
   if (state.replayController) {
     cleanupReplayMedia();
+  }
+  if (!state.authenticated || !state.streamCode) {
+    setConnection("loading", state.authenticated ? "请选择课程" : "等待登录");
+    return;
   }
 
   const connectionToken = state.connectionToken + 1;
@@ -603,89 +618,57 @@ function setDrawer(open) {
   }
 }
 
-function persistPlatformToken(token) {
-  state.platformToken = token;
-  try {
-    if (token) {
-      localStorage.setItem("lcars-platform-token", token);
-    } else {
-      localStorage.removeItem("lcars-platform-token");
-    }
-  } catch {
-    // Local storage may be unavailable in hardened browser profiles.
-  }
-}
-
 function showAuthGate(open) {
   ui.authGate.hidden = !open;
   document.body.classList.toggle("has-auth-gate", open);
+  document.querySelector(".shell").inert = open;
 }
 
-function setAuthenticatedUser(user) {
-  state.authenticated = Boolean(user);
-  ui.authUserLabel.textContent = user?.realName
-    ? `${user.realName} · ${user.account || user.code || ""}`.trim()
-    : "未登录";
-}
-
-async function importPlatformLogin(rawValue) {
-  const value = String(rawValue || "").trim();
-  if (!value) throw new Error("请粘贴课程点播链接或平台 Token");
-
-  const response = await fetch("/api/auth/import", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ value }),
+function resetDirectory() {
+  state.listVersion++;
+  state.selectionVersion++;
+  state.liveItems = [];
+  state.selectedLiveId = "";
+  state.listLoading = false;
+  state.liveStatus = 2;
+  ui.liveSearch.value = "";
+  document.querySelectorAll("[data-live-status]").forEach(tab => {
+    const active = tab.dataset.liveStatus === "2";
+    tab.classList.toggle("is-active", active);
+    tab.setAttribute("aria-selected", String(active));
   });
-  const data = await response.json();
-  if (!response.ok || !data.success) throw new Error(data.msg || "登录信息导入失败");
-
-  persistPlatformToken(data.token);
-  setAuthenticatedUser(data.user);
-  showAuthGate(false);
-  ui.authMessage.textContent = "";
-  ui.loginUrlInput.value = "";
-  await loadLiveList();
-  setDrawer(true);
 }
 
-async function initializeAuth() {
-  try {
-    const statusResponse = await fetch("/api/auth/status", { cache: "no-store" });
-    const status = await statusResponse.json();
-    if (status.authenticated) {
-      setAuthenticatedUser(status.user);
-      showAuthGate(false);
-      await loadLiveList();
-      return;
+const login = new window.LoginFlow({
+  ui,
+  enter(user) {
+    resetDirectory();
+    state.authenticated = true;
+    ui.authUserLabel.textContent = [user?.realName, user?.account].filter(Boolean).join(" · ") || "HFUT 已登录";
+    showAuthGate(false);
+    setConnection("live", "请选择课程");
+    setDrawer(true);
+  },
+  leave() {
+    if (state.authenticated) {
+      state.authenticated = false;
+      resetDirectory();
+      setDrawer(false);
+      stopLiveCaptions();
+      closeSubtitleSocket();
+      if (state.replayController) cleanupReplayMedia();
+      clearLivePlayersForReplay();
+      state.courseTitle = state.subtitleSourceIp = state.streamCode = ui.streamCode.value = "";
+      state.bridgeReady = false;
+      document.querySelector("#sessionTitle").textContent = "课堂实时画面";
+      ui.authUserLabel.textContent = "未登录";
+      setSubtitleState("idle", "字幕未连接", "选择课程后接收实时字幕");
+      renderLiveItems();
     }
-
-    if (state.platformToken) {
-      await importPlatformLogin(state.platformToken);
-      return;
-    }
-  } catch {
-    // Fall through to the login gate.
-  }
-
-  setAuthenticatedUser(null);
-  showAuthGate(true);
-}
-
-function openCasLogin() {
-  window.open("/auth/login", "_blank", "noopener");
-  ui.authMessage.textContent = "已打开 HFUT 门户，完成 CAS 登录后进入“课程点播”并复制地址。";
-}
-
-async function importFromClipboard() {
-  try {
-    const text = await navigator.clipboard.readText();
-    ui.loginUrlInput.value = text;
-    await importPlatformLogin(text);
-  } catch (error) {
-    ui.authMessage.textContent = error.message;
-  }
-}
+    setConnection("loading", "等待登录");
+    showAuthGate(true);
+  },
+});
 
 function liveStatusLabel(status) {
   return { 1: "未开始", 2: "直播中", 3: "回放" }[status] || "未知";
@@ -756,7 +739,6 @@ async function loadLiveList() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        token: state.platformToken,
         status: state.liveStatus,
         name: ui.liveSearch.value.trim(),
         pageNo: 1,
@@ -765,10 +747,13 @@ async function loadLiveList() {
     });
     const data = await response.json();
     if (version !== state.listVersion) return;
+    if (data.expired) return login.expire();
     if (!data.success) throw new Error(data.msg || "直播列表加载失败");
 
     state.liveItems = Array.isArray(data.data?.list) ? data.data.list : [];
-    ui.listMessage.textContent = `${state.liveItems.length} 门课程`;
+    ui.listMessage.textContent = state.liveItems.length ? `${state.liveItems.length} 门课程`
+      : state.liveStatus === 2 && !ui.liveSearch.value.trim() ? "当前暂无直播，可切换到未开始或回放" : "没有符合条件的课程";
+    if (data.currentPageOnly) ui.listMessage.textContent += " · 仅当前页，请保留学校直播窗口";
   } catch (error) {
     if (version !== state.listVersion) return;
     state.liveItems = [];
@@ -1142,12 +1127,12 @@ async function selectLiveItem(item) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        token: state.platformToken,
         id: item.id,
       }),
     });
     const data = await response.json();
     if (version !== state.selectionVersion) return;
+    if (data.expired) return login.expire();
     if (!data.success || !data.data) throw new Error(data.msg || "课程详情加载失败");
 
     const detail = data.data;
@@ -1281,22 +1266,6 @@ function bindEvents() {
   });
   ui.captionsToggle.addEventListener("click", () => setCaptionsEnabled(!state.captionsEnabled));
 
-  ui.casLoginButton.addEventListener("click", openCasLogin);
-  ui.drawerCasLogin.addEventListener("click", openCasLogin);
-  ui.importLoginButton.addEventListener("click", () => {
-    importPlatformLogin(ui.loginUrlInput.value).catch((error) => {
-      ui.authMessage.textContent = error.message;
-    });
-  });
-  ui.clipboardLoginButton.addEventListener("click", importFromClipboard);
-  ui.loginUrlInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      importPlatformLogin(ui.loginUrlInput.value).catch((error) => {
-        ui.authMessage.textContent = error.message;
-      });
-    }
-  });
-
   let searchTimer = null;
   ui.liveSearch.addEventListener("input", () => {
     clearTimeout(searchTimer);
@@ -1324,6 +1293,7 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (!state.authenticated) return;
     if (event.target.matches("input, select, textarea") || event.isComposing) return;
     if (event.code === "Space" && event.target.matches("button, summary")) return;
 
@@ -1354,8 +1324,8 @@ function init() {
   ui.audioModeLabel.textContent = "人声增强 · 标准";
   bindEvents();
   renderLiveItems();
-  reconnect();
-  initializeAuth();
+  showAuthGate(true);
+  login.run();
   state.statsTimer = setInterval(updateStats, 800);
 }
 

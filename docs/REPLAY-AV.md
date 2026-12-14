@@ -2,9 +2,7 @@
 
 实测日期：2026-12-11
 
-实测回放：`理论力学B-柏晓东-翠一教202-第14周星期五第3,4节`
-
-实测 `liveId`：`af123ab4c2b8438286a71973099a848d`
+样本为一节含 PPT 和教室双通道的授权课程回放，已省略人员和课程标识。
 
 本文不记录平台 Token、Cookie、会话值或媒体签名参数。平台详情实测仅用于本地核验。
 
@@ -283,11 +281,4 @@ node --test tests/replay-av.test.mjs
 node --test tests/replay-probe.mjs
 ```
 
-真实回放探测：
-
-```powershell
-$env:REPLAY_PROBE_LIVE = "1"
-node --test tests/replay-probe.mjs
-```
-
-Token 只从当前进程环境读取，不写入仓库文件。
+如需验证获准访问的回放，请按 [README 中的测试说明](../README.md#测试)操作。

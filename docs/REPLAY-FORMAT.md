@@ -1,10 +1,9 @@
 # 回放接口与播放格式
 
 实测日期：2026-12-11  
-实测对象：`理论力学B-柏晓东-翠一教202-第14周星期五第3,4节`  
-实测 `liveId`：`af123ab4c2b8438286a71973099a848d`
+样本为一节含 PPT 和教室双通道的授权课程回放，已省略人员和课程标识。
 
-本文不记录任何认证凭据、会话值或 Cookie 值。认证仅由本地服务的内存状态或当前测试进程环境提供。
+本文不记录认证凭据、会话值或 Cookie 值。登录状态的保存和清理见 [README 安全边界](../README.md#安全边界)。
 
 ## 结论
 
@@ -12,8 +11,8 @@
 - 详情顶层的 `itemList[*].playUrl` 虽然是 `_end.m3u8`，但实测返回 `404`，不能作为当前回放的播放源。
 - `status=3` 时应读取 `detail.resource`，优先使用 `resource.liveStreams[*].source`。
 - 当前回放包含两个通道：`PPT` 和 `教师`，清晰度只有 `高清`。
-- 媒体文件无需平台认证，支持 CORS 和 HTTP Range；浏览器可直接通过单个 `<video>` 播放。
-- 当前本地页面“点了没反应”的直接原因是 `app.js` 在 `detail.status !== 2` 时提前返回，没有进入任何回放播放器实现。
+- 样本支持 CORS 和 HTTP Range，浏览器可通过 `<video>` 播放。课程访问以学校授权为准。
+- 当前播放器已为 `status=3` 单独处理回放。下文保留旧版故障分析和样本格式，供维护参考。
 
 ## 平台接口
 
@@ -86,14 +85,14 @@ Content-Type: application/json
 
 ## 脱敏响应样例
 
-以下结构来自真实第一门回放，仅替换 ID、主机名和存储路径。
+下例替换了课程名称、ID、主机名和存储路径。
 
 ```json
 {
   "success": true,
   "data": {
     "id": "<liveId>",
-    "name": "理论力学B-柏晓东-翠一教202-第14周星期五第3,4节",
+    "name": "示例课程",
     "status": 3,
     "statusName": "已结束",
     "resourceId": "<resourceId>",
@@ -203,9 +202,9 @@ ffprobe: Server returned 404 Not Found
 | 音频 | AAC，48000 Hz，1 声道 |
 | ffprobe 时长 | `6239.176953` 秒 |
 
-MP4 请求在未带平台认证的情况下返回 `200`/`206`，媒体服务器允许跨域。响应带 `Content-Disposition: attachment;`，但浏览器媒体元素仍可正常按 `video/mp4` 播放。
+样本 MP4 请求返回 `200` 或 `206`。响应带 `Content-Disposition: attachment;`，浏览器媒体元素仍可按 `video/mp4` 播放。
 
-## 当前播放器根因
+## 旧版播放器的回放故障（已修复）
 
 `app.js` 的详情选择流程已经成功拿到回放详情，但随后执行了：
 
@@ -357,12 +356,7 @@ if (Number(detail.status) === 3) {
 node --test tests/replay-probe.mjs
 ```
 
-真实回放测试。若本地 `4174` 服务已完成认证，脚本会走本地详情代理；也可在进程环境中提供平台 Token，让脚本直接请求平台详情。Token 不写入文件：
-
-```powershell
-$env:REPLAY_PROBE_LIVE = "1"
-node --test tests/replay-probe.mjs
-```
+如需验证获准访问的回放，请按 [README 中的测试说明](../README.md#测试)操作。
 
 该在线测试会验证：
 
